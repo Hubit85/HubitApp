@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import PropertySelector from "@/components/PropertySelector";
 import type { Property } from "@/integrations/supabase/types";
+import { mapIncidentWrite } from "@/lib/liveSchema";
 
 // Service categories matching those in register.tsx
 const SERVICE_CATEGORIES = [
@@ -501,7 +502,7 @@ export function IncidentReportForm({ onSuccess, onCancel }: IncidentReportFormPr
 
       const { data: incident, error: incidentError } = await supabase
         .from('incidents')
-        .insert(incidentData)
+        .insert(mapIncidentWrite(incidentData) as typeof incidentData)
         .select()
         .single();
 

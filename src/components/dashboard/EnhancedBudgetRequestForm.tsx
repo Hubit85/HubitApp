@@ -16,6 +16,7 @@ import {
   Users, Zap, Info, Target, ArrowRight, Upload, X, File, Paperclip
 } from "lucide-react";
 import { BudgetRequestInsert, Property, BudgetRequest } from "@/integrations/supabase/types";
+import { mapBudgetRequestWrite } from "@/lib/liveSchema";
 import { SupabaseBudgetService } from "@/services/SupabaseBudgetService";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -382,16 +383,17 @@ export function EnhancedBudgetRequestForm({ onSuccess, prefilledIncident }: {
       setSubmitting(true);
       setError("");
 
-      const requestData: BudgetRequestInsert = {
+      const requestData = mapBudgetRequestWrite({
         ...formData,
         user_id: user!.id,
+        community_id: selectedCommunityId,
         budget_range_min: formData.budget_range_min || null,
         budget_range_max: formData.budget_range_max || null,
         preferred_date: formData.preferred_date || null,
         deadline_date: formData.deadline_date || null,
         work_location: formData.work_location || null,
         special_requirements: formData.special_requirements || null
-      };
+      }) as BudgetRequestInsert;
 
       console.log("🚀 Creating budget request with auto-publish:", shouldAutoPublish);
 

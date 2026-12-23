@@ -264,8 +264,10 @@ export class AdministratorRequestService {
       console.log('🔍 SEARCH: Loading administrators...');
       
       const { data: propertyAdmins, error: propertyError } = await supabase
-        .from('property_administrators')
-        .select('*');
+        .from('user_roles')
+        .select('id, user_id, role_specific_data')
+        .eq('role_type', 'property_administrator')
+        .eq('is_verified', true);
 
       if (propertyError) {
         throw new Error(propertyError.message);
@@ -278,13 +280,14 @@ export class AdministratorRequestService {
             .select('full_name, email, phone')
             .eq('id', admin.user_id)
             .single();
+          const roleData = (admin.role_specific_data || {}) as Record<string, unknown>;
 
           return {
             role_id: admin.id,
             user_id: admin.user_id,
-            company_name: admin.company_name || 'Empresa no especificada',
-            business_email: admin.contact_email || profile?.email || '',
-            business_phone: admin.contact_phone || profile?.phone || '',
+            company_name: (typeof roleData.company_name === 'string' && roleData.company_name) || 'Empresa no especificada',
+            business_email: (typeof roleData.business_email === 'string' && roleData.business_email) || profile?.email || '',
+            business_phone: (typeof roleData.business_phone === 'string' && roleData.business_phone) || profile?.phone || '',
             user_name: profile?.full_name || 'Usuario',
             user_email: profile?.email || ''
           };

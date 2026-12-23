@@ -9,6 +9,11 @@ import {
   QuoteUpdate
 } from "@/integrations/supabase/types";
 import { SupabaseBudgetNotificationService } from "./SupabaseBudgetNotificationService";
+import {
+  mapBudgetRequestWrite,
+  normalizeBudgetRequestRow,
+  normalizeBudgetRequestRows,
+} from "@/lib/liveSchema";
 
 type BudgetRequestWithProperty = BudgetRequest & {
   properties: { id: string; name: string; address: string; city: string } | null;
@@ -20,12 +25,12 @@ export class SupabaseBudgetService {
   static async createBudgetRequest(requestData: BudgetRequestInsert): Promise<BudgetRequest> {
     const { data, error } = await supabase
       .from("budget_requests")
-      .insert({
+      .insert(mapBudgetRequestWrite({
         ...requestData,
         status: "pending",
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString()
-      })
+      }) as BudgetRequestInsert)
       .select()
       .single();
 
@@ -34,16 +39,16 @@ export class SupabaseBudgetService {
     }
 
     console.log("✅ Budget request created:", data.id);
-    return data;
+    return normalizeBudgetRequestRow(data as BudgetRequest) as BudgetRequest;
   }
 
   static async updateBudgetRequest(id: string, updates: BudgetRequestUpdate): Promise<BudgetRequest> {
     const { data, error } = await supabase
       .from("budget_requests")
-      .update({
+      .update(mapBudgetRequestWrite({
         ...updates,
         updated_at: new Date().toISOString()
-      })
+      }) as BudgetRequestUpdate)
       .eq("id", id)
       .select()
       .single();
@@ -53,7 +58,7 @@ export class SupabaseBudgetService {
     }
 
     console.log("✅ Budget request updated:", data.id);
-    return data;
+    return normalizeBudgetRequestRow(data as BudgetRequest) as BudgetRequest;
   }
 
   /**
@@ -147,7 +152,7 @@ export class SupabaseBudgetService {
       throw new Error(error.message);
     }
 
-    return data as BudgetRequestWithProperty;
+    return normalizeBudgetRequestRow(data as BudgetRequestWithProperty) as BudgetRequestWithProperty;
   }
 
   static async getUserBudgetRequests(userId: string): Promise<BudgetRequestWithProperty[]> {
@@ -162,14 +167,14 @@ export class SupabaseBudgetService {
           city
         )
       `)
-      .eq("user_id", userId)
+      .eq("created_by" as never, userId)
       .order("created_at", { ascending: false });
 
     if (error) {
       throw new Error(error.message);
     }
 
-    return (data || []) as BudgetRequestWithProperty[];
+    return normalizeBudgetRequestRows((data || []) as BudgetRequestWithProperty[]) as BudgetRequestWithProperty[];
   }
 
   /**
@@ -194,8 +199,7 @@ export class SupabaseBudgetService {
           city
         )
       `)
-      .eq("status", "published")
-      .or(`expires_at.is.null,expires_at.gte.${new Date().toISOString()}`); // No expiradas
+      .eq("status", "published");
 
     if (filters?.category) {
       query = query.eq("category", filters.category);
@@ -224,7 +228,7 @@ export class SupabaseBudgetService {
       throw new Error(error.message);
     }
 
-    return (data || []) as BudgetRequestWithProperty[];
+    return normalizeBudgetRequestRows((data || []) as BudgetRequestWithProperty[]) as BudgetRequestWithProperty[];
   }
 
   static async deleteBudgetRequest(id: string): Promise<void> {
@@ -276,25 +280,7 @@ export class SupabaseBudgetService {
 
     console.log("✅ Quote created:", data.id);
 
-    // Incrementar contador de cotizaciones en la solicitud de presupuesto
-    // Usando una actualización directa en lugar de RPC inexistente
-    try {
-      const { data: currentRequest, error: fetchError } = await supabase
-        .from('budget_requests')
-        .select('quotes_count')
-        .eq('id', quoteData.budget_request_id)
-        .single();
-
-      if (!fetchError && currentRequest) {
-        const newCount = (currentRequest.quotes_count || 0) + 1;
-        await supabase
-          .from('budget_requests')
-          .update({ quotes_count: newCount })
-          .eq('id', quoteData.budget_request_id);
-      }
-    } catch (incrementError) {
-      console.warn("⚠️ Failed to increment quotes count:", incrementError);
-    }
+    // El esquema vivo no tiene budget_requests.quotes_count.
 
     return data;
   }
@@ -488,8 +474,7 @@ export class SupabaseBudgetService {
           city
         )
       `)
-      .eq("status", "published")
-      .or(`expires_at.is.null,expires_at.gte.${new Date().toISOString()}`);
+      .eq("status", "published");
 
     if (query) {
       supabaseQuery = supabaseQuery.or(`title.ilike.%${query}%,description.ilike.%${query}%`);
@@ -515,7 +500,7 @@ export class SupabaseBudgetService {
       throw new Error(error.message);
     }
 
-    return (data || []) as BudgetRequestWithProperty[];
+    return normalizeBudgetRequestRows((data || []) as BudgetRequestWithProperty[]) as BudgetRequestWithProperty[];
   }
 
   // ===================== NOTIFICATION INTEGRATION =====================

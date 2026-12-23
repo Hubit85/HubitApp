@@ -12,6 +12,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Loader2, Plus, FileText, Trash2, Edit } from "lucide-react";
 import { BudgetRequest, Property, BudgetRequestInsert, BudgetRequestUpdate } from "@/integrations/supabase/types";
+import { mapBudgetRequestWrite, normalizeBudgetRequestRows } from "@/lib/liveSchema";
 
 type BudgetRequestWithProperty = BudgetRequest & {
   properties: Pick<Property, 'name' | 'address'> | null;
@@ -47,7 +48,7 @@ export default function BudgetRequestManager() {
         supabase
           .from("budget_requests")
           .select(`*, properties (name, address)`)
-          .eq("user_id", user.id)
+          .eq("created_by" as never, user.id)
           .order("created_at", { ascending: false }),
         supabase
           .from("properties")
@@ -58,7 +59,7 @@ export default function BudgetRequestManager() {
       if (requestsRes.error) throw new Error(`Error fetching requests: ${requestsRes.error.message}`);
       if (propertiesRes.error) throw new Error(`Error fetching properties: ${propertiesRes.error.message}`);
 
-      setRequests(requestsRes.data as BudgetRequestWithProperty[]);
+      setRequests(normalizeBudgetRequestRows(requestsRes.data as BudgetRequestWithProperty[]));
       setProperties(propertiesRes.data);
     } catch (err: any) {
       setError(err.message);
@@ -108,7 +109,7 @@ export default function BudgetRequestManager() {
           budget_range_min: requestData.budget_range_min,
           budget_range_max: requestData.budget_range_max
         };
-        res = await supabase.from("budget_requests").update(updateData).eq("id", currentRequest.id);
+        res = await supabase.from("budget_requests").update(mapBudgetRequestWrite(updateData) as BudgetRequestUpdate).eq("id", currentRequest.id);
       } else {
         const insertData: BudgetRequestInsert = { 
           user_id: user.id,
@@ -120,7 +121,7 @@ export default function BudgetRequestManager() {
           budget_range_min: requestData.budget_range_min,
           budget_range_max: requestData.budget_range_max
         };
-        res = await supabase.from("budget_requests").insert(insertData);
+        res = await supabase.from("budget_requests").insert(mapBudgetRequestWrite(insertData) as BudgetRequestInsert);
       }
 
       if (res.error) throw res.error;

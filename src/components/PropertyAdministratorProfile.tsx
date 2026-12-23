@@ -22,6 +22,7 @@ import {
   Phone
 } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { loadLiveAdministratorProfile, saveLiveAdministratorProfile } from "@/lib/liveSchema";
 
 interface PropertyAdministratorData {
   company_name: string;
@@ -208,19 +209,9 @@ export function PropertyAdministratorProfile() {
     try {
       console.log('Loading administrator data for user:', user.id);
       
-      const { data: adminData, error } = await supabase
-        .from('property_administrators')
-        .select('*')
-        .eq('user_id', user.id)
-        .maybeSingle();
+      const adminData = await loadLiveAdministratorProfile(user.id);
 
-      if (error && error.code !== 'PGRST116') {
-        console.warn('Error loading administrator data:', error);
-        setError("Error al cargar los datos del administrador");
-        return;
-      }
-
-      if (adminData) {
+      if (adminData.roleId) {
         console.log('Administrator data found:', adminData);
         
         // Update form data with existing administrator data
@@ -287,17 +278,6 @@ export function PropertyAdministratorProfile() {
       setSaving(true);
       setError("");
 
-      // First, check if a property administrator record already exists
-      const { data: existingAdmin, error: checkError } = await supabase
-        .from('property_administrators')
-        .select('*')
-        .eq('user_id', user.id)
-        .maybeSingle();
-
-      if (checkError && checkError.code !== 'PGRST116') {
-        throw checkError;
-      }
-
       // ENHANCED: Include community information in notes
       let enhancedNotes = formData.notes.trim();
       if (formData.community_name) {
@@ -310,53 +290,14 @@ export function PropertyAdministratorProfile() {
         }
       }
 
-      // FIXED: Properly handle null/undefined conversion for Supabase
-      const adminData = {
-        user_id: user.id,
+      await saveLiveAdministratorProfile(user.id, {
         company_name: formData.company_name.trim(),
-        company_cif: formData.company_cif.trim() || 'TEMP-CIF-' + Date.now(), // FIXED: Provide non-null default
+        company_cif: formData.company_cif.trim() || 'TEMP-CIF-' + Date.now(),
         contact_email: formData.contact_email.trim(),
         contact_phone: formData.contact_phone.trim() || null,
         license_number: formData.license_number.trim() || null,
         notes: enhancedNotes || null,
-        updated_at: new Date().toISOString()
-      };
-
-      console.log('Saving administrator data:', adminData);
-
-      if (existingAdmin) {
-        // Update existing record
-        const { data: updatedData, error: updateError } = await supabase
-          .from('property_administrators')
-          .update(adminData)
-          .eq('id', existingAdmin.id)
-          .select()
-          .single();
-
-        if (updateError) {
-          console.error('Update error:', updateError);
-          throw updateError;
-        }
-        
-        console.log('Administrator profile updated:', updatedData);
-      } else {
-        // Create new record
-        const { data: createdData, error: insertError } = await supabase
-          .from('property_administrators')
-          .insert({
-            ...adminData,
-            created_at: new Date().toISOString()
-          })
-          .select()
-          .single();
-
-        if (insertError) {
-          console.error('Insert error:', insertError);
-          throw insertError;
-        }
-        
-        console.log('Administrator profile created:', createdData);
-      }
+      });
 
       // Update the profile with the company name if it's different
       if (formData.company_name !== profile?.full_name) {

@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { Database } from "@/integrations/supabase/types";
+import { loadLiveServiceProvider } from "@/lib/liveSchema";
 
 type Contract = Database["public"]["Tables"]["contracts"]["Row"];
 type Quote = Database["public"]["Tables"]["quotes"]["Row"];
@@ -160,12 +161,9 @@ export function ContractManager() {
         .from('contracts')
         .select(`
           *,
-          service_providers (
-            company_name
-          ),
           quotes (
             description,
-            budget_requests (
+            budget_requests!quotes_budget_request_id_fkey (
               title,
               properties (
                 address
@@ -183,7 +181,7 @@ export function ContractManager() {
 
       const enhancedContracts = (data || []).map((contract: any) => ({
         ...contract,
-        provider_name: contract.service_providers?.company_name || 'Proveedor',
+        provider_name: 'Proveedor',
         quote_title: contract.quotes?.budget_requests?.title || 'Servicio',
         budget_title: contract.quotes?.budget_requests?.title || '',
         property_address: contract.quotes?.budget_requests?.properties?.address || ''
@@ -202,28 +200,17 @@ export function ContractManager() {
     if (!user?.id) return;
 
     try {
-      const { data: providerData, error: providerError } = await supabase
-        .from('service_providers')
-        .select('id')
-        .eq('user_id', user.id)
-        .single();
-
-      if (providerError || !providerData?.id) {
-        console.error("❌ Error loading provider data:", providerError);
-        throw new Error(`Error cargando datos del proveedor: ${providerError?.message || 'ID no encontrado'}`);
-      }
+      const providerData = await loadLiveServiceProvider(user.id);
 
       const { data, error } = await supabase
         .from('contracts')
         .select(`
           *,
-          profiles (
-            full_name
-          ),
           quotes (
             description,
-            budget_requests (
+            budget_requests!quotes_budget_request_id_fkey (
               title,
+              created_by,
               properties (
                 address
               )
@@ -238,9 +225,21 @@ export function ContractManager() {
         throw error;
       }
 
+      const clientIds = Array.from(new Set((data || []).map((contract: { user_id?: string }) => contract.user_id).filter((id): id is string => Boolean(id))));
+      const clientsById: Record<string, { full_name?: string | null }> = {};
+      if (clientIds.length > 0) {
+        const { data: profiles } = await supabase
+          .from('profiles')
+          .select('id, full_name')
+          .in('id', clientIds);
+        (profiles || []).forEach(profile => {
+          clientsById[profile.id] = profile;
+        });
+      }
+
       const enhancedContracts = (data || []).map((contract: any) => ({
         ...contract,
-        client_name: contract.profiles?.full_name || 'Cliente',
+        client_name: clientsById[contract.user_id]?.full_name || 'Cliente',
         quote_title: contract.quotes?.budget_requests?.title || 'Servicio',
         budget_title: contract.quotes?.budget_requests?.title || '',
         property_address: contract.quotes?.budget_requests?.properties?.address || ''
@@ -259,14 +258,11 @@ export function ContractManager() {
     if (!user?.id) return;
 
     try {
-      const { data: providerData, error: providerError } = await supabase
-        .from('service_providers')
-        .select('id')
-        .eq('user_id', user.id)
-        .single();
-
-      if (providerError || !providerData?.id) {
-        console.warn("⚠️ Provider not found, skipping quotes");
+      let providerData;
+      try {
+        providerData = await loadLiveServiceProvider(user.id);
+      } catch (providerError) {
+        console.warn("⚠️ Provider not found, skipping quotes", providerError);
         return;
       }
 
@@ -274,15 +270,12 @@ export function ContractManager() {
         .from('quotes')
         .select(`
           *,
-          budget_requests (
+          budget_requests!quotes_budget_request_id_fkey (
             title,
             description,
-            user_id,
+            created_by,
             properties (
               address
-            ),
-            profiles (
-              full_name
             )
           )
         `)
@@ -302,7 +295,7 @@ export function ContractManager() {
         })
         .map((quote: any) => ({
           ...quote,
-          user_id: quote.budget_requests?.user_id || quote.user_id,
+          user_id: quote.budget_requests?.created_by || quote.budget_requests?.user_id || quote.user_id,
           title: quote.budget_requests?.title || 'Servicio sin título',
           description: quote.description || quote.budget_requests?.description || 'Sin descripción',
           budget_requests: quote.budget_requests
@@ -325,22 +318,10 @@ export function ContractManager() {
 
       console.log("📄 Creating contract for quote:", selectedQuote.id);
 
-      const { data: providerData, error: providerError } = await supabase
-        .from('service_providers')
-        .select('id')
-        .eq('user_id', user.id)
-        .single();
-
-      if (providerError) {
-        throw new Error("Error al obtener datos del proveedor");
-      }
-
-      if (!providerData?.id) {
-        throw new Error("No se pudo obtener el ID del proveedor de servicios");
-      }
+      const providerData = await loadLiveServiceProvider(user.id);
 
       const contractNumber = `CON-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-      const requestUserId = selectedQuote.budget_requests?.user_id || selectedQuote.user_id;
+      const requestUserId = selectedQuote.budget_requests?.user_id || (selectedQuote.budget_requests as { created_by?: string } | undefined)?.created_by || selectedQuote.user_id;
       
       if (!requestUserId) {
         throw new Error("No se puede determinar el usuario propietario del contrato");
