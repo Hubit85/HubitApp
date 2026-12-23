@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { isMissingRelationError } from "@/lib/liveSchema";
 
 export interface PropertyAdministratorData {
   id: string;
@@ -282,11 +283,22 @@ export class PropertyAdministratorSyncService {
         .maybeSingle();
 
       // Verificar en property_administrators  
-      const { data: propertyAdmin } = await supabase
+      const { data: propertyAdmin, error: propertyAdminError } = await supabase
         .from('property_administrators')
         .select('*')
         .eq('user_id', userId)
         .maybeSingle();
+
+      if (isMissingRelationError(propertyAdminError)) {
+        console.warn('PROPERTY SYNC: property_administrators no existe en el esquema vivo; se usa user_roles');
+        return {
+          success: Boolean(userRole),
+          message: userRole
+            ? 'Administrador disponible en user_roles'
+            : 'No hay rol de administrador para sincronizar',
+          updated_tables
+        };
+      }
 
       // Obtener perfil por separado si es necesario
       let profileData = null;

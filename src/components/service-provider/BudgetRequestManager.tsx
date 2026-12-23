@@ -18,6 +18,7 @@ import {
   Loader2, RefreshCw, FileText, Building
 } from "lucide-react";
 import { BudgetRequest, Quote } from "@/integrations/supabase/types";
+import { loadLiveServiceProvider, normalizeBudgetRequestRows } from "@/lib/liveSchema";
 
 interface ExtendedBudgetRequest extends BudgetRequest {
   user_name?: string;
@@ -98,17 +99,8 @@ export function BudgetRequestManager() {
 
       console.log("🔍 Loading service provider data for user:", user.id.substring(0, 8) + '...');
 
-      // Get service provider record
-      const { data: providerData, error: providerError } = await supabase
-        .from('service_providers')
-        .select('*')
-        .eq('user_id', user.id)
-        .single();
-
-      if (providerError) {
-        console.error("❌ Error loading service provider:", providerError);
-        throw new Error(`Error cargando perfil de proveedor: ${providerError.message}`);
-      }
+      // El esquema vivo no tiene service_providers: el id de quotes es user_roles.id
+      const providerData = await loadLiveServiceProvider(user.id);
 
       console.log("✅ Service provider loaded:", {
         providerId: providerData.id.substring(0, 8) + '...',
@@ -154,7 +146,6 @@ export function BudgetRequestManager() {
         .from('budget_requests')
         .select(`
           *,
-          profiles!budget_requests_user_id_fkey ( * ),
           properties!budget_requests_property_id_fkey ( * )
         `)
         .eq('status', 'published')
@@ -174,10 +165,21 @@ export function BudgetRequestManager() {
       });
 
       // Transform data to match ExtendedBudgetRequest interface
-      const extendedRequests: ExtendedBudgetRequest[] = (allRequests || []).map(request => {
-        // Safe access to profiles data
-        const profileData = request.profiles && typeof request.profiles === 'object' && !Array.isArray(request.profiles) 
-          ? request.profiles as any : null;
+      const normalizedRequests = normalizeBudgetRequestRows(allRequests || []);
+      const ownerIds = Array.from(new Set(normalizedRequests.map(request => request.user_id).filter((id): id is string => Boolean(id))));
+      const profilesById: Record<string, { full_name?: string | null }> = {};
+      if (ownerIds.length > 0) {
+        const { data: ownerProfiles } = await supabase
+          .from('profiles')
+          .select('id, full_name')
+          .in('id', ownerIds);
+        (ownerProfiles || []).forEach(profile => {
+          profilesById[profile.id] = profile;
+        });
+      }
+
+      const extendedRequests: ExtendedBudgetRequest[] = normalizedRequests.map(request => {
+        const profileData = request.user_id ? profilesById[request.user_id] || null : null;
         
         // Safe access to properties data
         const propertyData = request.properties && typeof request.properties === 'object' && !Array.isArray(request.properties)
@@ -214,17 +216,15 @@ export function BudgetRequestManager() {
         .from('quotes')
         .select(`
           *,
-          budget_requests (
+          budget_requests!quotes_budget_request_id_fkey (
             title,
             description,
             status,
             category,
+            created_by,
             properties (
               name,
               address
-            ),
-            profiles (
-              full_name
             )
           )
         `)
@@ -300,10 +300,14 @@ export function BudgetRequestManager() {
 
       // Create notification for the client
       try {
+        const clientUserId = selectedRequest.user_id || (selectedRequest as { created_by?: string }).created_by;
+        if (!clientUserId) {
+          throw new Error("No se pudo determinar el cliente de la solicitud");
+        }
         await supabase
           .from('notifications')
           .insert({
-            user_id: selectedRequest.user_id,
+            user_id: clientUserId,
             title: 'Nueva cotización recibida',
             message: `Has recibido una nueva cotización para "${selectedRequest.title}" por €${quoteForm.amount}`,
             type: 'info' as const,

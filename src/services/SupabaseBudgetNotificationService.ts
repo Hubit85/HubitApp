@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
-import { ServiceProvider, BudgetRequest } from "@/integrations/supabase/types";
+import { BudgetRequest } from "@/integrations/supabase/types";
+import { listLiveServiceProviders, type LiveProviderIdentity } from "@/lib/liveSchema";
 
 export interface NotificationToProvider {
   providerId: string;
@@ -96,7 +97,7 @@ export class SupabaseBudgetNotificationService {
   /**
    * Busca proveedores elegibles para una solicitud de presupuesto
    */
-  private static async findEligibleProviders(budgetRequest: BudgetRequest): Promise<ServiceProvider[]> {
+  private static async findEligibleProviders(budgetRequest: BudgetRequest): Promise<LiveProviderIdentity[]> {
     try {
       console.log("🔍 Finding eligible providers for category:", budgetRequest.category);
 
@@ -115,19 +116,8 @@ export class SupabaseBudgetNotificationService {
         }
       }
 
-      // Buscar proveedores activos y verificados
-      const query = supabase
-        .from('service_providers')
-        .select('*')
-        .eq('is_active', true)
-        .eq('verified', true);
-
-      const { data: allProviders, error } = await query;
-
-      if (error) {
-        console.error("❌ Error querying service providers:", error);
-        throw error;
-      }
+      // El esquema vivo guarda proveedores en user_roles, no en service_providers
+      const allProviders = await listLiveServiceProviders();
 
       if (!allProviders || allProviders.length === 0) {
         console.log("⚠️ No active providers found");
@@ -184,12 +174,13 @@ export class SupabaseBudgetNotificationService {
 
       // Filtrar por monto mínimo del proyecto
       const budgetFilteredProviders = locationFilteredProviders.filter(provider => {
-        if (!provider.min_project_amount || provider.min_project_amount === 0) {
+        const minProjectAmount = Number(provider.role_specific_data.min_project_amount || 0);
+        if (!minProjectAmount) {
           return true; // No hay mínimo establecido
         }
 
         // Si hay rango de presupuesto, verificar que el máximo sea mayor al mínimo del proveedor
-        if (budgetRequest.budget_range_max && budgetRequest.budget_range_max >= provider.min_project_amount) {
+        if (budgetRequest.budget_range_max && budgetRequest.budget_range_max >= minProjectAmount) {
           console.log(`✅ Provider ${provider.company_name} budget requirements met`);
           return true;
         }
@@ -199,7 +190,7 @@ export class SupabaseBudgetNotificationService {
           return true;
         }
 
-        console.log(`❌ Provider ${provider.company_name} minimum (€${provider.min_project_amount}) exceeds budget (€${budgetRequest.budget_range_max})`);
+        console.log(`❌ Provider ${provider.company_name} minimum (€${minProjectAmount}) exceeds budget (€${budgetRequest.budget_range_max})`);
         return false;
       });
 
@@ -207,23 +198,20 @@ export class SupabaseBudgetNotificationService {
 
       // Ordenar por relevancia (rating, trabajos completados, tiempo de respuesta)
       const sortedProviders = budgetFilteredProviders.sort((a, b) => {
-        // Primero por rating promedio
-        const ratingDiff = (b.rating_average || 0) - (a.rating_average || 0);
+        const ratingDiff = Number(b.role_specific_data.rating_average || 0) - Number(a.role_specific_data.rating_average || 0);
         if (Math.abs(ratingDiff) > 0.1) return ratingDiff;
 
-        // Luego por trabajos completados
-        const jobsDiff = (b.total_jobs_completed || 0) - (a.total_jobs_completed || 0);
+        const jobsDiff = Number(b.role_specific_data.total_jobs_completed || 0) - Number(a.role_specific_data.total_jobs_completed || 0);
         if (jobsDiff !== 0) return jobsDiff;
 
-        // Finalmente por tiempo de respuesta (menor es mejor)
-        return (a.response_time_hours || 24) - (b.response_time_hours || 24);
+        return Number(a.role_specific_data.response_time_hours || 24) - Number(b.role_specific_data.response_time_hours || 24);
       });
 
       console.log("🎯 Final eligible providers:", sortedProviders.map(p => ({
         company: p.company_name,
-        rating: p.rating_average,
-        jobs: p.total_jobs_completed,
-        responseTime: p.response_time_hours
+        rating: p.role_specific_data.rating_average,
+        jobs: p.role_specific_data.total_jobs_completed,
+        responseTime: p.role_specific_data.response_time_hours
       })));
 
       return sortedProviders;
@@ -239,7 +227,7 @@ export class SupabaseBudgetNotificationService {
    */
   private static async createProviderNotification(
     budgetRequest: BudgetRequest, 
-    provider: ServiceProvider
+    provider: LiveProviderIdentity
   ): Promise<{
     success: boolean;
     notificationId?: string;
@@ -250,7 +238,7 @@ export class SupabaseBudgetNotificationService {
       const { data: userProfile } = await supabase
         .from('profiles')
         .select('full_name')
-        .eq('id', budgetRequest.user_id)
+        .eq('id', budgetRequest.user_id || (budgetRequest as { created_by?: string }).created_by || '')
         .single();
 
       const clientName = userProfile?.full_name || 'Cliente';
